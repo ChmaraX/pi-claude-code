@@ -37,6 +37,31 @@ export function usageCreditsChargeError(info: RateLimitInfo): Error {
   );
 }
 
+/**
+ * Claude Code reports `status: "rejected"` when the plan limit is used up and usage credits did not
+ * take over. The request was refused, so this is an account limit, not a transient rate limit.
+ */
+export function planLimitRejected(info: RateLimitInfo | undefined): boolean {
+  return info?.status === "rejected" && info.isUsingOverage !== true;
+}
+
+/**
+ * A non-retryable error for a used-up plan limit. It ends with a machine-readable tag,
+ * `[plan-limit type=<window> resets=<epoch seconds>]`, so routers can fall back until the reset.
+ */
+export function planLimitError(info: RateLimitInfo): Error {
+  const window = info.rateLimitType ?? "unknown";
+  const resets = typeof info.resetsAt === "number" ? info.resetsAt : undefined;
+  const when = resets ? `, resets ${new Date(resets * 1000).toISOString()}` : "";
+  const credits = info.overageStatus
+    ? ` Usage credits: ${info.overageStatus}${info.overageDisabledReason ? ` (${info.overageDisabledReason})` : ""}.`
+    : "";
+  return new Error(
+    `Claude Code billing: plan limit reached (${window}${when}); Anthropic refused the request.${credits} ` +
+      `[plan-limit type=${window}${resets ? ` resets=${resets}` : ""}]`,
+  );
+}
+
 /** Rewrite an Anthropic usage-credit rejection into an actionable, non-retryable error. */
 export function describeUsageCreditsRejection(message: string): string | undefined {
   if (!USAGE_CREDITS_REJECTION.test(message)) return undefined;

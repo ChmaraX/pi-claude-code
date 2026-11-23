@@ -132,3 +132,67 @@ for await (const line of input) {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a used-up plan limit is a non-retryable billing error that names the reset", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pi-claude-code-limit-")));
+  const script = join(root, "fake-claude.mjs");
+  // What Claude Code 2.x prints when the 5-hour limit is used up and usage credits are out:
+  // a rejected rate_limit_event, a synthetic error assistant, and an error result.
+  await writeFile(
+    script,
+    `#!/usr/bin/env node
+import readline from "node:readline";
+if (process.argv.includes("auth") && process.argv.includes("status")) {
+  console.log(JSON.stringify({loggedIn: true, authMethod: "claude.ai", subscriptionType: "team"}));
+  process.exit(0);
+}
+const input = readline.createInterface({input: process.stdin, crlfDelay: Infinity});
+for await (const line of input) {
+  const frame = JSON.parse(line);
+  if (frame.type !== "user") continue;
+  const usage = {input_tokens: 0, output_tokens: 0};
+  console.log(JSON.stringify({type: "rate_limit_event", rate_limit_info: {
+    status: "rejected", resetsAt: 1795444800, rateLimitType: "five_hour",
+    overageStatus: "rejected", overageDisabledReason: "out_of_credits", isUsingOverage: false
+  }}));
+  console.log(JSON.stringify({type: "assistant", error: "rate_limit", api_error_status: 429, message: {
+    id: "x", role: "assistant", model: "<synthetic>", stop_reason: "stop_sequence", usage,
+    content: [{type: "text", text: "You've hit your 5-hour limit"}]
+  }}));
+  console.log(JSON.stringify({type: "result", subtype: "success", is_error: true, usage, result: "You've hit your 5-hour limit"}));
+}
+`,
+    "utf8",
+  );
+  const executable = process.platform === "win32" ? join(root, "fake-claude.cmd") : script;
+  if (executable !== script) {
+    await writeFile(executable, `@ECHO off\r\n"${process.execPath}" "${script}" %*\r\n`, "utf8");
+  }
+  await chmod(executable, 0o755);
+
+  try {
+    await assert.rejects(
+      runClaudeRequest({
+        model: "sonnet",
+        cwd: root,
+        frames: [{ type: "user", message: { role: "user", content: [{ type: "text", text: "hi" }] } }],
+        systemPrompt: "system",
+        manifest: [],
+        extraBody: { tools: [] },
+        env: { PI_CLAUDE_CODE_COMMAND: executable },
+        timeoutMs: 5_000,
+      }),
+      (error: Error) => {
+        assert.match(error.message, /^Claude Code billing: plan limit reached \(five_hour, resets 2026-/);
+        assert.match(error.message, /Usage credits: rejected \(out_of_credits\)/);
+        assert.match(error.message, /\[plan-limit type=five_hour resets=1795444800\]$/);
+        // Pi must not hammer a used-up limit with retries, even though Anthropic answered 429.
+        assert.equal(isRetryableAssistantError(failedMessage(normalizeError(error))), false);
+        return true;
+      },
+    );
+  } finally {
+    await closeClaudeProcesses();
+    await rm(root, { recursive: true, force: true });
+  }
+});

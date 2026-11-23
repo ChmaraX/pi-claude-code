@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { spawn, type ChildProcess } from "node:child_process";
 import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { TurnRelay } from "./turn-relay.ts";
-import { usageCreditsAllowed, usageCreditsChargeError, type RateLimitInfo } from "./billing.ts";
+import { planLimitError, planLimitRejected, usageCreditsAllowed, usageCreditsChargeError, type RateLimitInfo } from "./billing.ts";
 import { envFlagEnabled } from "./env.ts";
 import type { DiscoveredClaudeModel } from "./model-catalog.ts";
 import type {
@@ -1185,6 +1185,8 @@ class ClaudeProcess {
       }
       await this.relay.settled();
       input.signal?.throwIfAborted();
+      // A used-up plan limit arrives as a generic 429. Say what it is, so Pi stops retrying it.
+      if (planLimitRejected(rateLimit)) throw planLimitError(rateLimit!);
 
       let message: NativeMessage | undefined;
       if (this.relay.used) {

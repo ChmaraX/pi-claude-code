@@ -45,6 +45,17 @@ ask for usage credits (for example third-party app classification) are
 rewritten into the same kind of error. The latest rate-limit status is attached
 to the assistant message as a `claude-code.rate-limit` diagnostic.
 
+## Usage limits event
+
+The extension's `message_end` handler reads that diagnostic and, when it
+carries `unifiedWindows`, emits `usage:limits` on `pi.events` with
+`{ source: "claude-code", limits }` (`src/usage-limits.ts`). Windows come in a
+fixed order (5-hour, week, week with extra usage, then any other by name);
+`utilization` becomes a percent and `resetsAt` milliseconds. A record without
+`unifiedWindows` emits nothing, so the last report stands; an empty
+`unifiedWindows` emits an empty list, which clears it. The provider's stream is
+unchanged: the event is a reading of what the message already carries.
+
 ## Process reuse
 
 Linear conversations may reuse a warm Claude Code process. Only exact linear

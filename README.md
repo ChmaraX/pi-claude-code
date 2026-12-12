@@ -119,6 +119,23 @@ changing your environment. To avoid silently changing how you're authenticated
 or billed, it still rejects auth-token, proxy, Bedrock, Vertex, or Foundry
 overrides for Claude Code.
 
+### Plan usage for other extensions
+
+After each answer, the extension publishes your plan's usage windows (the
+5-hour and weekly limits Claude Code reports) on Pi's extension event bus, so a
+status line or a UI such as herdr-chat can show them:
+
+```ts
+pi.events.on("usage:limits", ({ source, limits }) => {
+  // source: "claude-code"
+  // limits: [{ id: "five_hour", label: "5h", usedPercent: 12.3, resetsAt: 1797096802000 }, ...]
+  // resetsAt is ms since the epoch, or null. An empty list clears the last report.
+});
+```
+
+The event name and shape are not specific to Claude Code: any provider
+extension can publish its own windows the same way.
+
 ## Limitations
 
 - The extension is experimental.
